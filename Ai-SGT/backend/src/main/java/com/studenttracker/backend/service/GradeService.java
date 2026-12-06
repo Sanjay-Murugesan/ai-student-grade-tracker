@@ -4,7 +4,9 @@ import com.studenttracker.backend.entity.Grade;
 import com.studenttracker.backend.entity.Course;
 import com.studenttracker.backend.repository.GradeRepository;
 import com.studenttracker.backend.repository.CourseRepository;
+import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 import java.util.Map;
@@ -164,24 +166,26 @@ public class GradeService {
     }
 
     private void applyGradeCalculation(Grade grade) {
-        Double marks = firstNonNull(grade.getMarks(), grade.getScore());
-        if (marks == null) {
-            marks = weightedMarks(grade);
-        }
+        validateMarkComponents(grade);
+        Double marks = grade.getInternalMarks() + grade.getSemesterMarks() + grade.getAssignmentMarks();
         grade.setMarks(marks);
-        grade.setScore(firstNonNull(grade.getScore(), marks));
+        grade.setScore(marks);
         grade.setGrade(calculateLetterGrade(marks));
         grade.setGradePoints(calculateGradePoints(marks));
     }
 
-    private Double weightedMarks(Grade grade) {
-        double internal = NumberOrZero(grade.getInternalMarks());
-        double semester = NumberOrZero(grade.getSemesterMarks());
-        double assignment = NumberOrZero(grade.getAssignmentMarks());
-        if (internal == 0 && semester == 0 && assignment == 0) {
-            return 0.0;
+    private void validateMarkComponents(Grade grade) {
+        validateMarkComponent("Internal marks", grade.getInternalMarks(), 30.0);
+        validateMarkComponent("Semester marks", grade.getSemesterMarks(), 50.0);
+        validateMarkComponent("Assignment marks", grade.getAssignmentMarks(), 20.0);
+    }
+
+    private void validateMarkComponent(String name, Double value, double maximum) {
+        if (value == null || !Double.isFinite(value) || value < 0 || value > maximum) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    name + " must be between 0 and " + (int) maximum);
         }
-        return Math.min(100.0, (internal * 0.3) + (semester * 0.5) + (assignment * 0.2));
     }
 
     private String calculateLetterGrade(Double marks) {
@@ -233,10 +237,6 @@ public class GradeService {
 
     private void updateStudentGpaSnapshot(Long studentId) {
         // StudentService owns student updates; GPA summary endpoint exposes the calculated values.
-    }
-
-    private Double firstNonNull(Double first, Double second) {
-        return first != null ? first : second;
     }
 
     private double NumberOrZero(Double value) {

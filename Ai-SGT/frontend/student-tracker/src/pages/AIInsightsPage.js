@@ -1,22 +1,51 @@
-import React, { useContext, useEffect, useMemo, useState } from "react";
+import React, { useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { AuthContext } from "../context/AuthContext";
-import { getAiInsights, getAiPrediction, getGradesByStudent, getStudentByUserId } from "../services/api";
-import { average, riskMeta } from "../utils/portal";
+import { getAiInsights, getGradesByStudent, getStudentByUserId, getStudents } from "../services/api";
+import { average } from "../utils/portal";
 import "../styles/portal.css";
 
 export default function AIInsightsPage() {
   const { user } = useContext(AuthContext);
   const [studentId, setStudentId] = useState("");
-  const [prediction, setPrediction] = useState(null);
+  const [students, setStudents] = useState([]);
+  const [summary, setSummary] = useState(null);
   const [grades, setGrades] = useState([]);
   const [insights, setInsights] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
+  const loadStudentContext = useCallback(async (id) => {
+    const [gradeResponse, insightResponse] = await Promise.all([
+      getGradesByStudent(id),
+      getAiInsights(id),
+    ]);
+
+    return {
+      grades: Array.isArray(gradeResponse?.data) ? gradeResponse.data : [],
+      summary: insightResponse?.data || null,
+      insights: Array.isArray(insightResponse?.data?.insights)
+        ? insightResponse.data.insights
+        : [],
+    };
+  }, []);
+
   useEffect(() => {
     let active = true;
 
     async function preloadStudent() {
+      if (user?.role === "INSTRUCTOR") {
+        try {
+          const response = await getStudents();
+          if (active) setStudents(Array.isArray(response?.data) ? response.data : []);
+        } catch (err) {
+          if (active) setError(err?.response?.data?.message || "Could not load students.");
+        } finally {
+          if (active) setLoading(false);
+        }
+        return;
+      }
+
       if (!user?.id || user?.role !== "STUDENT") {
         setLoading(false);
         return;
@@ -33,16 +62,11 @@ export default function AIInsightsPage() {
         }
 
         setStudentId(String(detectedId));
-        const [predictionResponse, gradeResponse, insightResponse] = await Promise.all([
-          getAiPrediction(detectedId).catch(() => null),
-          getGradesByStudent(detectedId).catch(() => null),
-          getAiInsights(detectedId).catch(() => null),
-        ]);
-
+        const context = await loadStudentContext(detectedId);
         if (!active) return;
-        setPrediction(predictionResponse?.data || null);
-        setGrades(Array.isArray(gradeResponse?.data) ? gradeResponse.data : []);
-        setInsights(Array.isArray(insightResponse?.data?.insights) ? insightResponse.data.insights : []);
+        setGrades(context.grades);
+        setSummary(context.summary);
+        setInsights(context.insights);
       } catch (err) {
         if (!active) return;
         console.error("AI insights preload failed", err);
@@ -56,69 +80,70 @@ export default function AIInsightsPage() {
     return () => {
       active = false;
     };
-  }, [user?.id, user?.role]);
+  }, [loadStudentContext, user?.id, user?.role]);
 
   async function handleLookup(event) {
     event.preventDefault();
-    if (!studentId.trim()) return;
+    if (!studentId.trim()) {
+      setError("Select a student to load insights.");
+      return;
+    }
 
     try {
       setLoading(true);
       setError("");
-      const [predictionResponse, gradeResponse, insightResponse] = await Promise.all([
-        getAiPrediction(studentId.trim()),
-        getGradesByStudent(studentId.trim()).catch(() => null),
-        getAiInsights(studentId.trim()).catch(() => null),
-      ]);
-
-      setPrediction(predictionResponse?.data || null);
-      setGrades(Array.isArray(gradeResponse?.data) ? gradeResponse.data : []);
-      setInsights(Array.isArray(insightResponse?.data?.insights) ? insightResponse.data.insights : []);
+      const context = await loadStudentContext(studentId.trim());
+      setGrades(context.grades);
+      setSummary(context.summary);
+      setInsights(context.insights);
     } catch (err) {
       console.error("AI insights lookup failed", err);
-      setPrediction(null);
+      setSummary(null);
       setGrades([]);
+      setInsights([]);
       setError(
         err?.response?.data?.error ||
-          "Prediction lookup failed. Ensure the AI service is available and the student has grades."
+          "Could not load grade and attendance insights for this student."
       );
     } finally {
       setLoading(false);
     }
   }
 
-  const scoreAverage = useMemo(() => average(grades.map((grade) => Number(grade.score) || 0)), [grades]);
+  const scoreAverage = useMemo(
+    () => summary?.averageMarks ?? average(grades.map((grade) => Number(grade.marks ?? grade.score) || 0)),
+    [grades, summary]
+  );
+  const attendanceAverage = Number(summary?.averageAttendance) || 0;
   const trend = useMemo(() => {
     if (grades.length < 2) return "We need more grade data before a trend can be inferred.";
 
     const ordered = [...grades].sort((left, right) => new Date(left.gradedAt || 0) - new Date(right.gradedAt || 0));
     const firstHalf = ordered.slice(0, Math.ceil(ordered.length / 2));
     const secondHalf = ordered.slice(Math.ceil(ordered.length / 2));
-    const earlierAverage = average(firstHalf.map((grade) => Number(grade.score) || 0));
-    const laterAverage = average(secondHalf.map((grade) => Number(grade.score) || 0));
+    const earlierAverage = average(firstHalf.map((grade) => Number(grade.marks ?? grade.score) || 0));
+    const laterAverage = average(secondHalf.map((grade) => Number(grade.marks ?? grade.score) || 0));
 
     if (laterAverage > earlierAverage) return "Recent grades are trending upward, which is a positive sign.";
     if (laterAverage < earlierAverage) return "Recent grades dipped compared with earlier work, so intervention may help.";
     return "The trend is currently stable across recorded grades.";
   }, [grades]);
 
-  const risk = riskMeta(prediction?.risk);
-
   return (
     <div className="portal-page">
       <section className="portal-hero">
         <div className="portal-hero-copy">
-          <div className="portal-kicker">Interpretation layer</div>
+          <div className="portal-kicker">Grade and attendance analysis</div>
           <h1>AI insights</h1>
           <p>
-            View the prediction in context with actual grades so the guidance feels actionable instead
-            of abstract.
+            Review actual grades, attendance, and recent performance patterns. For a future score
+            forecast, use the separate prediction page.
           </p>
         </div>
         <div className="portal-hero-side">
           <div className="portal-glass">
             <strong>{user?.role === "INSTRUCTOR" ? "Lookup any student" : "Your performance lens"}</strong>
-            <p>Predictions are strongest when backed by multiple grade entries.</p>
+            <p>These indicators are based on saved academic records.</p>
           </div>
         </div>
       </section>
@@ -127,101 +152,108 @@ export default function AIInsightsPage() {
         <div className="portal-card-header">
           <div>
             <h3 className="portal-card-title">Student lookup</h3>
-            <p className="portal-card-subtitle">Use a student ID to inspect the current AI prediction and grade context.</p>
+            <p className="portal-card-subtitle">Load saved grade trends and attendance indicators for a student.</p>
           </div>
+          <Link className="portal-button soft" to="/ai-predict">Run score prediction</Link>
         </div>
 
         <form className="portal-inline-form" onSubmit={handleLookup}>
           <div className="portal-field">
-            <label htmlFor="insightStudentId">Student ID</label>
-            <input
-              id="insightStudentId"
-              value={studentId}
-              onChange={(event) => setStudentId(event.target.value)}
-              placeholder="Enter a student ID"
-            />
+            {user?.role === "INSTRUCTOR" ? (
+              <>
+                <label htmlFor="insightStudentId">Student</label>
+                <select
+                  id="insightStudentId"
+                  value={studentId}
+                  onChange={(event) => {
+                    setStudentId(event.target.value);
+                    setSummary(null);
+                    setGrades([]);
+                    setInsights([]);
+                    setError("");
+                  }}
+                  required
+                >
+                  <option value="">Select a student</option>
+                  {students.map((student) => (
+                    <option key={student.studentId} value={String(student.studentId)}>
+                      {student.name} (ID {student.studentId})
+                    </option>
+                  ))}
+                </select>
+              </>
+            ) : (
+              <>
+                <label htmlFor="insightStudentId">Your student ID</label>
+                <input
+                  id="insightStudentId"
+                  value={studentId}
+                  readOnly
+                  placeholder="Student ID loads from your profile"
+                />
+              </>
+            )}
           </div>
           <button className="portal-button primary" disabled={loading} type="submit">
-            {loading ? "Loading..." : "Load insights"}
+            {loading ? "Loading..." : "Load grade insights"}
           </button>
         </form>
 
         {error ? <div className="portal-error" style={{ marginTop: 16 }}>{error}</div> : null}
       </section>
 
-      {prediction ? (
+      {loading ? (
+        <section className="portal-card">
+          <div className="portal-empty">
+            <h4>Loading grade and attendance data...</h4>
+            <p>Saved records are being analyzed.</p>
+          </div>
+        </section>
+      ) : summary ? (
         <section className="portal-grid-equal">
           <article className="portal-card">
             <div className="portal-card-header">
               <div>
-                <h3 className="portal-card-title">Prediction summary</h3>
-                <p className="portal-card-subtitle">The latest score forecast returned by the AI engine.</p>
+                <h3 className="portal-card-title">Current performance</h3>
+                <p className="portal-card-subtitle">Actual values from saved grades and attendance.</p>
               </div>
-              <span className={`portal-pill ${risk.tone}`}>{risk.label}</span>
             </div>
 
             <div className="portal-kpi-grid">
               <div className="portal-kpi">
-                <strong>{Math.round(Number(prediction.predictedScore) || 0)}%</strong>
-                <span>Predicted score</span>
+                <strong>{Number(scoreAverage).toFixed(1)}%</strong>
+                <span>Average recorded grade</span>
               </div>
               <div className="portal-kpi">
-                <strong>{scoreAverage}</strong>
-                <span>Average of saved grades</span>
+                <strong>{attendanceAverage.toFixed(1)}%</strong>
+                <span>Average attendance</span>
               </div>
               <div className="portal-kpi">
                 <strong>{grades.length}</strong>
-                <span>Grade records analyzed</span>
+                <span>Saved grade records</span>
               </div>
-            </div>
-
-            <div className="portal-banner" style={{ marginTop: 18, background: risk.soft }}>
-              <h3>Recommendation</h3>
-              <p>{prediction.suggestion || "No additional recommendation was returned."}</p>
             </div>
           </article>
 
           <article className="portal-card">
             <div className="portal-card-header">
               <div>
-                <h3 className="portal-card-title">Interpretation</h3>
-                <p className="portal-card-subtitle">Use the prediction together with current grade evidence.</p>
+                <h3 className="portal-card-title">Trends and indicators</h3>
+                <p className="portal-card-subtitle">This page describes existing records; it does not generate a score forecast.</p>
               </div>
             </div>
 
             <div className="portal-stack">
               <div className="portal-list-item">
                 <div>
-                  <strong>Trend</strong>
+                  <strong>Grade trend</strong>
                   <p>{trend}</p>
-                </div>
-              </div>
-              <div className="portal-list-item">
-                <div>
-                  <strong>Confidence cue</strong>
-                  <p>
-                    {grades.length >= 4
-                      ? "There is enough data to treat this as a meaningful directional signal."
-                      : "This prediction is still early, so use it as a soft warning rather than a firm conclusion."}
-                  </p>
-                </div>
-              </div>
-              <div className="portal-list-item">
-                <div>
-                  <strong>Best next move</strong>
-                  <p>
-                    {risk.tone === "danger"
-                      ? "Intervene quickly with review, support, or direct instructor follow-up."
-                      : risk.tone === "warning"
-                      ? "Keep a close eye on the next assignment and reinforce weak areas now."
-                      : "Maintain the current pace and keep reinforcing consistent study habits."}
-                  </p>
                 </div>
               </div>
               {insights.map((insight) => (
                 <div className="portal-list-item" key={insight}>
                   <div>
-                    <strong>AI insight</strong>
+                    <strong>Recorded indicator</strong>
                     <p>{insight}</p>
                   </div>
                 </div>
@@ -232,8 +264,8 @@ export default function AIInsightsPage() {
       ) : (
         <section className="portal-card">
           <div className="portal-empty">
-            <h4>No AI insight loaded yet</h4>
-            <p>Enter a student ID above to load the latest prediction and its context.</p>
+            <h4>No grade insights loaded yet</h4>
+            <p>Select a student above to review their saved grades and attendance.</p>
           </div>
         </section>
       )}

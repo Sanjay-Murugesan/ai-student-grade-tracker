@@ -32,7 +32,7 @@ public class SubmissionService {
                 );
 
         if (existingSubmission.isPresent()) {
-            throw new RuntimeException("Student already submitted this assignment");
+            throw new IllegalStateException("Student already submitted this assignment");
         }
 
         return submissionRepository.save(submission);

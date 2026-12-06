@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 
 import {
+  getSubmissionFile,
   getSubmissions,
   updateSubmission,
 } from "../services/api";
@@ -10,6 +11,7 @@ export default function SubmissionsPage() {
   const [submissions, setSubmissions] = useState([]);
 
   const [loading, setLoading] = useState(true);
+  const [openingFileId, setOpeningFileId] = useState(null);
 
   useEffect(() => {
     fetchSubmissions();
@@ -65,6 +67,28 @@ export default function SubmissionsPage() {
     }
   };
 
+  const handleViewFile = async (submission) => {
+    const previewWindow = window.open("about:blank", "_blank");
+    if (!previewWindow) {
+      alert("Allow pop-ups to view the submitted file.");
+      return;
+    }
+    previewWindow.opener = null;
+    setOpeningFileId(submission.submissionId);
+
+    try {
+      const response = await getSubmissionFile(submission.submissionId);
+      const fileUrl = URL.createObjectURL(response.data);
+      previewWindow.location.href = fileUrl;
+      window.setTimeout(() => URL.revokeObjectURL(fileUrl), 60000);
+    } catch (err) {
+      previewWindow.close();
+      alert(err.response?.data?.message || "Could not open the submitted file.");
+    } finally {
+      setOpeningFileId(null);
+    }
+  };
+
   if (loading) {
     return <div>Loading submissions...</div>;
   }
@@ -102,6 +126,8 @@ export default function SubmissionsPage() {
 
                 <th>Assignment</th>
 
+                <th>File</th>
+
                 <th>Status</th>
 
                 <th>Marks</th>
@@ -125,6 +151,22 @@ export default function SubmissionsPage() {
                   <td>{submission.studentId}</td>
 
                   <td>{submission.assignmentId}</td>
+
+                  <td>
+                    {submission.filePath ? (
+                      <button
+                        className="btn btn-sm btn-outline-primary"
+                        disabled={openingFileId === submission.submissionId}
+                        onClick={() => handleViewFile(submission)}
+                      >
+                        {openingFileId === submission.submissionId
+                          ? "Opening..."
+                          : submission.originalFileName || "View / Download"}
+                      </button>
+                    ) : (
+                      "-"
+                    )}
+                  </td>
 
                   <td>{submission.status}</td>
 

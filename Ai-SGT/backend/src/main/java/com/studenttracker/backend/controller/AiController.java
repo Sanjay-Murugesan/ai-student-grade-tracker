@@ -18,7 +18,7 @@ import java.util.*;
  * Controller for AI prediction endpoints.
  */
 @RestController
-@RequestMapping("/ai")
+@RequestMapping({"/api/v1/ai", "/ai"})
 @CrossOrigin("*")
 public class AiController {
 
@@ -40,6 +40,14 @@ public class AiController {
         this.aiService = aiService;
         this.attendanceService = attendanceService;
         this.submissionService = submissionService;
+    }
+
+    @PostMapping("/predict")
+    public ResponseEntity<?> predictFromPayload(@RequestBody Map<String, Object> request) {
+        if (request == null || request.isEmpty()) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Prediction payload cannot be empty"));
+        }
+        return ResponseEntity.ok(callAiService(request));
     }
 
     /**
@@ -191,15 +199,20 @@ public class AiController {
         }
 
         @SuppressWarnings("unchecked")
-        List<Double> previousMarks = (List<Double>) request.get("previousMarks");
+        List<Double> previousMarks = request.get("previousMarks") instanceof List<?>
+                ? ((List<?>) request.get("previousMarks")).stream()
+                        .filter(Objects::nonNull)
+                        .map(v -> Double.parseDouble(v.toString()))
+                        .toList()
+                : List.of();
 
         double avg = previousMarks.stream()
                 .mapToDouble(Double::doubleValue)
                 .average()
                 .orElse(0);
 
-        double attendance = Double.parseDouble(request.get("attendance").toString());
-        double gpa = Double.parseDouble(request.get("previousGpa").toString());
+        double attendance = Double.parseDouble(request.getOrDefault("attendance", 0).toString());
+        double gpa = Double.parseDouble(request.getOrDefault("previousGpa", 0).toString());
 
         double predicted = Math.min(
                 100,
@@ -220,7 +233,7 @@ public class AiController {
                         : "Maintain consistency and keep assignment submissions current.";
 
         return Map.of(
-                "studentId", request.get("studentId"),
+                "studentId", request.getOrDefault("studentId", 0),
                 "predictedScore", predicted,
                 "risk", risk,
                 "suggestion", suggestion

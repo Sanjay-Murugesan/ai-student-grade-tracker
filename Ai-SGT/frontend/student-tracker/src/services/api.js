@@ -1,7 +1,9 @@
 import axios from "axios";
 
 const API_BASE_URL =
-  process.env.REACT_APP_API_BASE || "http://localhost:8080";
+  process.env.REACT_APP_API_BASE ||
+  process.env.REACT_APP_API_URL ||
+  "http://localhost:8080";
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -70,7 +72,12 @@ export const getSubmissions = () => get("/api/v1/submissions");
 export const getSubmissionsByStudent = (studentId) => get(`/api/v1/submissions/student/${studentId}`);
 export const getSubmissionsByAssignment = (assignmentId) => get(`/api/v1/submissions/assignment/${assignmentId}`);
 export const createSubmission = (data) => post("/api/v1/submissions", data);
-export const submitAssignment = createSubmission;
+export const submitAssignment = (formData) =>
+  api.post("/api/v1/submissions", formData, {
+    headers: { "Content-Type": "multipart/form-data" },
+  });
+export const getSubmissionFile = (submissionId) =>
+  api.get(`/api/v1/submissions/${submissionId}/file`, { responseType: "blob" });
 export const updateSubmission = (id, data) => put(`/api/v1/submissions/${id}`, data);
 export const deleteSubmission = (id) => remove(`/api/v1/submissions/${id}`);
 

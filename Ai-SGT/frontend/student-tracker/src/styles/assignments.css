@@ -19,6 +19,102 @@
   font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
 }
 
+.asgn-upload-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: rgba(15, 23, 42, 0.62);
+}
+
+.asgn-upload-modal {
+  position: relative;
+  width: min(100%, 520px);
+  padding: 30px;
+  border-radius: 18px;
+  background: #fff;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.28);
+}
+
+.asgn-upload-modal h2 {
+  margin: 0 36px 8px 0;
+  color: #172033;
+  font-size: 1.4rem;
+}
+
+.asgn-upload-close {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  border: 0;
+  background: transparent;
+  color: #64748b;
+  font-size: 1.8rem;
+  line-height: 1;
+}
+
+.asgn-upload-assignment {
+  margin: 0 0 4px;
+  color: #334155;
+  font-weight: 700;
+}
+
+.asgn-upload-help,
+.asgn-upload-file-name {
+  color: #64748b;
+  font-size: 0.9rem;
+}
+
+.asgn-upload-form {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+}
+
+.asgn-upload-form label {
+  color: #334155;
+  font-weight: 600;
+}
+
+.asgn-upload-form input[type="file"] {
+  width: 100%;
+  padding: 12px;
+  border: 1px dashed #94a3b8;
+  border-radius: 10px;
+  color: #334155;
+}
+
+.asgn-upload-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.asgn-upload-actions button {
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 9px;
+  font-weight: 600;
+}
+
+.asgn-upload-cancel {
+  background: #e2e8f0;
+  color: #334155;
+}
+
+.asgn-upload-submit {
+  background: #2563eb;
+  color: #fff;
+}
+
+.asgn-upload-actions button:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
 .assignments-container {
   background: linear-gradient(135deg, #f5f7fa 0%, #e4edf5 100%);
   min-height: 100vh;

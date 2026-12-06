@@ -1,8 +1,7 @@
-import { render, screen, fireEvent } from '@testing-library/react';
-import { BrowserRouter as Router } from 'react-router-dom';
-import { AuthProvider, AuthContext } from '../context/AuthContext';
-import ProtectedRoute from './ProtectedRoute';
-import DashboardPage from './DashboardPage';
+import { render, screen } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { AuthContext } from './context/AuthContext';
+import ProtectedRoute from './context/ProtectedRoute';
 
 describe('ProtectedRoute', () => {
     test('renders protected page when user is authenticated', () => {
@@ -10,20 +9,20 @@ describe('ProtectedRoute', () => {
             isAuthenticated: true,
             user: { id: 1, username: 'testuser', role: 'STUDENT' },
             token: 'fake-token',
+            loading: false,
         };
 
         render(
-            <Router>
+            <MemoryRouter>
                 <AuthContext.Provider value={mockAuthValue}>
                     <ProtectedRoute>
-                        <DashboardPage />
+                        <div>Protected Content</div>
                     </ProtectedRoute>
                 </AuthContext.Provider>
-            </Router>
+            </MemoryRouter>
         );
 
-        // Should render DashboardPage content when authenticated
-        expect(screen.queryByText(/loading/i)).not.toBeInTheDocument();
+        expect(screen.getByText('Protected Content')).toBeInTheDocument();
     });
 
     test('shows loading spinner while checking authentication', () => {
@@ -35,17 +34,16 @@ describe('ProtectedRoute', () => {
         };
 
         render(
-            <Router>
+            <MemoryRouter>
                 <AuthContext.Provider value={mockAuthValue}>
                     <ProtectedRoute>
-                        <DashboardPage />
+                        <div>Protected Content</div>
                     </ProtectedRoute>
                 </AuthContext.Provider>
-            </Router>
+            </MemoryRouter>
         );
 
-        // Should show some loading indicator
-        expect(screen.queryByText(/loading/i)).toBeInTheDocument();
+        expect(screen.getByText(/loading/i)).toBeInTheDocument();
     });
 
     test('redirects to login when user is not authenticated', () => {
@@ -57,16 +55,15 @@ describe('ProtectedRoute', () => {
         };
 
         render(
-            <Router>
+            <MemoryRouter>
                 <AuthContext.Provider value={mockAuthValue}>
                     <ProtectedRoute>
-                        <DashboardPage />
+                        <div>Protected Content</div>
                     </ProtectedRoute>
                 </AuthContext.Provider>
-            </Router>
+            </MemoryRouter>
         );
 
-        // Should redirect to login (URL change)
-        expect(window.location.pathname).toBe('/');
+        expect(screen.queryByText('Protected Content')).not.toBeInTheDocument();
     });
 });

@@ -1,6 +1,6 @@
 import React, { useContext, useEffect, useMemo, useState } from "react";
 import { AuthContext } from "../context/AuthContext";
-import { getAssignments, getCourses, getGrades } from "../services/api";
+import { getAssignments, getCourses, getGrades, getInstructorByUserId } from "../services/api";
 import { average } from "../utils/portal";
 import "../styles/portal.css";
 
@@ -20,18 +20,24 @@ export default function CourseAnalyticsPage() {
         setLoading(true);
         setError("");
 
-        const [courseResponse, assignmentResponse, gradeResponse] = await Promise.all([
+        const [courseResponse, assignmentResponse, gradeResponse, instructorResponse] = await Promise.all([
           getCourses(),
           getAssignments(),
           getGrades(),
+          user?.role === "INSTRUCTOR" && user?.id
+            ? getInstructorByUserId(user.id)
+            : Promise.resolve(null),
         ]);
 
         if (!active) return;
 
         const allCourses = Array.isArray(courseResponse?.data) ? courseResponse.data : [];
+        const instructorId = instructorResponse?.data?.instructorId;
         const visibleCourses =
           user?.role === "INSTRUCTOR"
-            ? allCourses.filter((course) => String(course.instructorId) === String(user.id))
+            ? allCourses.filter(
+                (course) => instructorId != null && String(course.instructorId) === String(instructorId)
+              )
             : allCourses;
 
         setCourses(visibleCourses);
@@ -58,7 +64,11 @@ export default function CourseAnalyticsPage() {
         (assignment) => String(assignment.courseId) === String(course.courseId)
       );
       const assignmentIds = new Set(courseAssignments.map((assignment) => String(assignment.assignmentId)));
-      const courseGrades = grades.filter((grade) => assignmentIds.has(String(grade.assignmentId)));
+      const courseGrades = grades.filter(
+        (grade) =>
+          String(grade.courseId) === String(course.courseId)
+          || assignmentIds.has(String(grade.assignmentId))
+      );
 
       return {
         ...course,
@@ -76,7 +86,7 @@ export default function CourseAnalyticsPage() {
           <div className="portal-kicker">Course analytics</div>
           <h1>Course performance overview</h1>
           <p>
-            Compare visible courses at a glance using the assignments and grade entries already saved
+            Compare visible courses at a glance using assignments and grade entries already saved
             in the current backend.
           </p>
         </div>
@@ -118,11 +128,11 @@ export default function CourseAnalyticsPage() {
                 </div>
                 <div className="portal-kpi">
                   <strong>{course.gradeCount}</strong>
-                  <span>Grade rows tied to course assignments</span>
+                  <span>Grade rows linked to this course</span>
                 </div>
                 <div className="portal-kpi">
                   <strong>{course.averageScore}</strong>
-                  <span>Average raw score</span>
+                  <span>Average final mark</span>
                 </div>
               </div>
             </article>

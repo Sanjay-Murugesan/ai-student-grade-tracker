@@ -5,8 +5,10 @@ import {
   updateGrade,
   deleteGrade,
   getStudents,
-  getAssignments,
+  getCourses,
+  getInstructorByUserId,
   getGradesByStudent,
+  getGpaSummary,
   getStudentByUserId,
 } from "../services/api";
 
@@ -25,8 +27,10 @@ export default function GradesPage() {
   const isTeacher = user?.role === "INSTRUCTOR";
 
   const [students, setStudents] = useState([]);
+  const [courses, setCourses] = useState([]);
   const [studentProfile, setStudentProfile] = useState(null);
-  const [assignments, setAssignments] = useState([]);
+  const [gpaSummary, setGpaSummary] = useState(null);
+  const [viewStudentId, setViewStudentId] = useState("");
   const [grades, setGrades] = useState([]);
 
   const [loading, setLoading] = useState(false);
@@ -36,7 +40,7 @@ export default function GradesPage() {
 
   const [form, setForm] = useState({
     studentId: "",
-    assignmentId: "",
+    courseId: "",
     internalMarks: "",
     semesterMarks: "",
     assignmentMarks: "",
@@ -49,20 +53,27 @@ export default function GradesPage() {
     const studentIdClean = cleanId(rawStudentId);
 
     if (!studentIdClean) {
+      setGrades([]);
+      setGpaSummary(null);
       setMessage("Please select a valid student to view grades.");
       return;
     }
 
     setLoading(true);
+    setViewStudentId(studentIdClean);
 
     try {
       console.log(`Requesting grades for student -> /grades/student/${studentIdClean}`);
 
-      const res = await getGradesByStudent(studentIdClean);
+      const [res, summaryResponse] = await Promise.all([
+        getGradesByStudent(studentIdClean),
+        getGpaSummary(studentIdClean),
+      ]);
 
       const gradesData = Array.isArray(res.data) ? res.data : [];
 
       setGrades(gradesData);
+      setGpaSummary(summaryResponse?.data || null);
 
       if (gradesData.length === 0) {
         setMessage("No grades found for this student.");
@@ -71,37 +82,50 @@ export default function GradesPage() {
       console.error("Failed to fetch grades:", err);
       setMessage("Failed to fetch grades. Check server and CORS.");
       setGrades([]);
+      setGpaSummary(null);
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    getAssignments()
-      .then((res) => {
-        setAssignments(Array.isArray(res.data) ? res.data : []);
-      })
-      .catch((err) => {
-        console.error("Failed to load assignments", err);
-        setMessage("Failed to load assignments from server.");
-      });
-
     if (isTeacher) {
-      getStudents()
-        .then((res) => {
-          setStudents(Array.isArray(res.data) ? res.data : []);
+      Promise.all([
+        getStudents(),
+        getCourses(),
+        user?.id ? getInstructorByUserId(user.id) : Promise.resolve(null),
+      ])
+        .then(([studentResponse, courseResponse, instructorResponse]) => {
+          setStudents(Array.isArray(studentResponse?.data) ? studentResponse.data : []);
+          const allCourses = Array.isArray(courseResponse?.data) ? courseResponse.data : [];
+          const instructorId = instructorResponse?.data?.instructorId;
+          setCourses(
+            allCourses.filter(
+              (course) => instructorId != null && String(course.instructorId) === String(instructorId)
+            )
+          );
         })
         .catch((err) => {
-          console.error("Failed to load students", err);
-          setMessage("Failed to load students from server.");
+          console.error("Failed to load students or courses", err);
+          setMessage("Failed to load students or courses from server.");
         });
     } else if (user?.id) {
+      getCourses()
+        .then((res) => {
+          setCourses(Array.isArray(res.data) ? res.data : []);
+        })
+        .catch((err) => {
+          console.error("Failed to load courses", err);
+          setMessage("Failed to load course details from server.");
+        });
+
       getStudentByUserId(user.id)
         .then((res) => {
           const student = res.data;
 
           if (student?.studentId) {
             setStudentProfile(student);
+              setViewStudentId(String(student.studentId));
 
             setForm((prev) => ({
               ...prev,
@@ -120,12 +144,28 @@ export default function GradesPage() {
     }
   }, [fetchGrades, isTeacher, user]);
 
+  const handleStudentSelection = (studentId) => {
+    const selectedStudent = students.find(
+      (student) => String(student.studentId) === String(studentId)
+    );
+    setViewStudentId(studentId);
+    setStudentProfile(selectedStudent || null);
+    setForm((prev) => ({ ...prev, studentId }));
+    if (studentId) {
+      fetchGrades(studentId);
+    } else {
+      setGrades([]);
+      setGpaSummary(null);
+      setMessage(null);
+    }
+  };
+
   const resetForm = () => {
     setEditingGrade(null);
 
     setForm({
       studentId: "",
-      assignmentId: "",
+      courseId: "",
       internalMarks: "",
       semesterMarks: "",
       assignmentMarks: "",
@@ -139,10 +179,17 @@ export default function GradesPage() {
     setMessage(null);
 
     const studentIdClean = cleanId(form.studentId);
-    const assignmentIdClean = cleanId(form.assignmentId);
+    const courseIdClean = cleanId(form.courseId);
 
-    if (!studentIdClean || !assignmentIdClean || form.assignmentMarks === "") {
-      setMessage("Please select a student, an assignment and enter assignment marks.");
+    if (
+      !studentIdClean
+      || !courseIdClean
+      || form.internalMarks === ""
+      || form.semesterMarks === ""
+      || form.assignmentMarks === ""
+      || form.semester === ""
+    ) {
+      setMessage("Select a student, course, and semester, then enter all three marks.");
       return;
     }
 
@@ -154,23 +201,15 @@ export default function GradesPage() {
     setLoading(true);
 
     try {
-      const assignment = assignments.find(
-        (item) => String(item.assignmentId) === assignmentIdClean
-      );
-
       const assignmentMarksValue = Number(form.assignmentMarks) || 0;
 
       const payload = {
         studentId: Number(studentIdClean),
-        assignmentId: Number(assignmentIdClean),
-        courseId: assignment?.courseId || null,
+        courseId: Number(courseIdClean),
 
         internalMarks: Number(form.internalMarks) || 0,
         semesterMarks: Number(form.semesterMarks) || 0,
         assignmentMarks: assignmentMarksValue,
-
-        score: assignmentMarksValue,
-        marks: assignmentMarksValue,
 
         semester: form.semester ? Number(form.semester) : null,
       };
@@ -179,6 +218,8 @@ export default function GradesPage() {
         await updateGrade(editingGrade.gradeId, {
           ...editingGrade,
           ...payload,
+          marks: null,
+          score: null,
         });
 
         setMessage("Grade updated successfully.");
@@ -192,13 +233,14 @@ export default function GradesPage() {
 
       setForm({
         studentId: "",
-        assignmentId: "",
+        courseId: "",
         internalMarks: "",
         semesterMarks: "",
         assignmentMarks: "",
         semester: "",
       });
 
+      setViewStudentId(studentIdClean);
       await fetchGrades(studentIdClean);
     } catch (err) {
       console.error("Error saving grade:", err);
@@ -213,10 +255,10 @@ export default function GradesPage() {
 
     setForm({
       studentId: grade.studentId ? String(grade.studentId) : "",
-      assignmentId: grade.assignmentId ? String(grade.assignmentId) : "",
+      courseId: grade.courseId ? String(grade.courseId) : "",
       internalMarks: grade.internalMarks ?? "",
       semesterMarks: grade.semesterMarks ?? "",
-      assignmentMarks: grade.assignmentMarks ?? grade.marks ?? grade.score ?? "",
+      assignmentMarks: grade.assignmentMarks ?? "",
       semester: grade.semester ?? "",
     });
 
@@ -248,15 +290,15 @@ export default function GradesPage() {
     }
   };
 
-  const assignmentMap = useMemo(() => {
+  const courseMap = useMemo(() => {
     const map = new Map();
 
-    assignments.forEach((assignment) => {
-      map.set(String(assignment.assignmentId), assignment);
+    courses.forEach((course) => {
+      map.set(String(course.courseId), course);
     });
 
     return map;
-  }, [assignments]);
+  }, [courses]);
 
   const stats = useMemo(() => {
     const total = grades.length;
@@ -278,6 +320,19 @@ export default function GradesPage() {
     };
   }, [grades]);
 
+  const allMarkComponentsEntered = [
+    form.internalMarks,
+    form.semesterMarks,
+    form.assignmentMarks,
+  ].every((value) => value !== "");
+  const calculatedFinalMark = allMarkComponentsEntered
+    ? Number((
+        Number(form.internalMarks)
+        + Number(form.semesterMarks)
+        + Number(form.assignmentMarks)
+      ).toFixed(2))
+    : "";
+
   const gridClass = isTeacher ? "grades-grid" : "grades-grid single";
 
  return (
@@ -291,7 +346,7 @@ export default function GradesPage() {
         </h1>
 
         <p className="grades-main-subtitle">
-          Track marks, GPA, assignments and academic performance.
+          Track marks, GPA, courses and academic performance.
         </p>
       </div>
 
@@ -329,12 +384,7 @@ export default function GradesPage() {
                 className="grades-input"
                 required
                 value={form.studentId}
-                onChange={(e) =>
-                  setForm({
-                    ...form,
-                    studentId:e.target.value,
-                  })
-                }
+                onChange={(e) => handleStudentSelection(e.target.value)}
               >
 
                 <option value="">
@@ -354,33 +404,25 @@ export default function GradesPage() {
             </label>
 
             <label className="grades-label">
-              Assignment
+              Course
 
               <select
                 className="grades-input"
                 required
-                value={form.assignmentId}
-                onChange={(e)=>
+                value={form.courseId}
+                onChange={(e) =>
                   setForm({
                     ...form,
-                    assignmentId:e.target.value,
+                    courseId: e.target.value,
                   })
                 }
               >
-
-                <option value="">
-                  Select Assignment
-                </option>
-
-                {assignments.map((assignment)=>(
-                  <option
-                    key={assignment.assignmentId}
-                    value={String(assignment.assignmentId)}
-                  >
-                    {assignment.title}
+                <option value="">Select Course</option>
+                {courses.map((course) => (
+                  <option key={course.courseId} value={String(course.courseId)}>
+                    {course.courseName}
                   </option>
                 ))}
-
               </select>
             </label>
 
@@ -390,6 +432,9 @@ export default function GradesPage() {
               <input
                 type="number"
                 min="0"
+                max="30"
+                step="0.01"
+                required
                 className="grades-input"
                 placeholder="Internal marks"
                 value={form.internalMarks}
@@ -408,6 +453,9 @@ export default function GradesPage() {
               <input
                 type="number"
                 min="0"
+                max="50"
+                step="0.01"
+                required
                 className="grades-input"
                 placeholder="Semester marks"
                 value={form.semesterMarks}
@@ -427,6 +475,8 @@ export default function GradesPage() {
                 type="number"
                 required
                 min="0"
+                max="20"
+                step="0.01"
                 className="grades-input"
                 placeholder="Assignment marks"
                 value={form.assignmentMarks}
@@ -440,13 +490,14 @@ export default function GradesPage() {
             </label>
 
             <label className="grades-label">
-              Semester
+              Current Semester Number
 
               <input
                 type="number"
                 min="1"
+                required
                 className="grades-input"
-                placeholder="Semester"
+                placeholder="Current semester number"
                 value={form.semester}
                 onChange={(e)=>
                   setForm({
@@ -454,6 +505,18 @@ export default function GradesPage() {
                     semester:e.target.value,
                   })
                 }
+              />
+            </label>
+
+            <label className="grades-label">
+              Final Mark (out of 100)
+
+              <input
+                type="number"
+                className="grades-input"
+                value={calculatedFinalMark}
+                readOnly
+                aria-label="Final Mark (out of 100)"
               />
             </label>
 
@@ -467,6 +530,11 @@ export default function GradesPage() {
                 ? "Update Grade"
                 : "Add Grade"}
             </button>
+
+            <p className="grades-form-note">
+              Enter internal marks out of 30, semester marks out of 50, and assignment marks out of 20.
+              The final mark is their sum, out of 100.
+            </p>
 
             {editingGrade && (
 
@@ -512,7 +580,7 @@ export default function GradesPage() {
           <div className="modern-stat-card">
             <span>🎯 GPA</span>
             <h2>
-              {Number(studentProfile?.gpa || 0).toFixed(2)}
+              {Number(gpaSummary?.gpa ?? studentProfile?.gpa ?? 0).toFixed(2)}
             </h2>
           </div>
 
@@ -533,13 +601,33 @@ export default function GradesPage() {
         <span className="grades-count">
           {grades.length} entries
         </span>
+        {isTeacher && (
+          <label className="grades-view-student">
+            View grades for
+            <select
+              className="grades-input"
+              aria-label="View grades for student"
+              value={viewStudentId}
+              onChange={(e) => handleStudentSelection(e.target.value)}
+            >
+              <option value="">Select student</option>
+              {students.map((student) => (
+                <option key={student.studentId} value={String(student.studentId)}>
+                  {student.name} (ID {student.studentId})
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
 
       </div>
 
       {grades.length===0 ? (
 
         <div className="grades-empty">
-          No grades yet.
+          {isTeacher && !viewStudentId
+            ? "Select a student to view their grades."
+            : "No grades found for this student."}
         </div>
 
       ) : (
@@ -548,13 +636,9 @@ export default function GradesPage() {
 
           {grades.map((grade)=>{
 
-            const assignment =
-              assignmentMap.get(
-                String(grade.assignmentId)
-              );
+            const course = courseMap.get(String(grade.courseId));
 
-            const maxMarks =
-              assignment?.maxMarks ?? null;
+            const maxMarks = 100;
 
             const currentScore =
               grade.marks ??
@@ -582,14 +666,11 @@ export default function GradesPage() {
                 <div className="grades-item-main">
 
                   <div className="grades-item-title">
-                    📘 {
-                      assignment?.title ||
-                      `Assignment #${grade.assignmentId}`
-                    }
+                    📘 {course?.courseName || (grade.courseId ? `Course #${grade.courseId}` : "Semester grade")}
                   </div>
 
                   <div className="grades-item-meta">
-                    ID: {grade.assignmentId}
+                    {grade.courseId ? `Course ID: ${grade.courseId}` : ""}
                     {grade.semester
                       ? ` · Sem ${grade.semester}`
                       : ""}

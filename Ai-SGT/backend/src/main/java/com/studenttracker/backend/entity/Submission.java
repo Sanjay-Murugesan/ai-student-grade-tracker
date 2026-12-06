@@ -29,6 +29,9 @@ public class Submission {
     @Column(name = "file_path")
     private String filePath;
 
+    @Column(name = "original_file_name")
+    private String originalFileName;
+
     private Double marks;
 
     @Column(length = 1000)

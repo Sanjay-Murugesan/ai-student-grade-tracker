@@ -79,13 +79,13 @@ describe("API service", () => {
     expect(result).toBe(mockResponse);
   });
 
-  test("getPredictionHistory should call GET /ai/prediction/:studentId", async () => {
+  test("getPredictionHistory should call GET /api/v1/ai/prediction/:studentId", async () => {
     const mockResponse = { data: { studentId: 1, predictedScore: 85 } };
     mockApiClient.get.mockResolvedValue(mockResponse);
 
     const result = await api.getPredictionHistory(1);
 
-    expect(mockApiClient.get).toHaveBeenCalledWith("/ai/prediction/1");
+    expect(mockApiClient.get).toHaveBeenCalledWith("/api/v1/ai/prediction/1");
     expect(result).toBe(mockResponse);
   });
 

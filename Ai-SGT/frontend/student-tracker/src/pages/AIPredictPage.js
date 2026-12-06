@@ -1,13 +1,14 @@
 import React, { useContext, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { AuthContext } from "../context/AuthContext";
-import { getAiPrediction, getStudentByUserId } from "../services/api";
+import { getAiPrediction, getStudentByUserId, getStudents } from "../services/api";
 import { riskMeta } from "../utils/portal";
 import "../styles/portal.css";
 
 export default function AIPredictPage() {
   const { user } = useContext(AuthContext);
   const [studentId, setStudentId] = useState("");
+  const [students, setStudents] = useState([]);
   const [prediction, setPrediction] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -34,9 +35,31 @@ export default function AIPredictPage() {
     };
   }, [user?.id, user?.role]);
 
+  useEffect(() => {
+    if (user?.role !== "INSTRUCTOR") return undefined;
+    let active = true;
+
+    getStudents()
+      .then((response) => {
+        if (active) setStudents(Array.isArray(response?.data) ? response.data : []);
+      })
+      .catch((err) => {
+        console.error("Failed to load students for prediction", err);
+        if (active) setError("Could not load students. Please try again.");
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [user?.role]);
+
   async function handleSubmit(event) {
     event.preventDefault();
-    if (!studentId.trim()) return;
+    if (!studentId.trim()) {
+      setPrediction(null);
+      setError("Select a student before generating a prediction.");
+      return;
+    }
 
     try {
       setLoading(true);
@@ -96,13 +119,38 @@ export default function AIPredictPage() {
 
         <form className="portal-inline-form" onSubmit={handleSubmit}>
           <div className="portal-field">
-            <label htmlFor="studentId">Student ID</label>
-            <input
-              id="studentId"
-              value={studentId}
-              onChange={(event) => setStudentId(event.target.value)}
-              placeholder="Enter a numeric student ID"
-            />
+            {user?.role === "INSTRUCTOR" ? (
+              <>
+                <label htmlFor="studentId">Student</label>
+                <select
+                  id="studentId"
+                  value={studentId}
+                  onChange={(event) => {
+                    setStudentId(event.target.value);
+                    setPrediction(null);
+                    setError("");
+                  }}
+                  required
+                >
+                  <option value="">Select a student</option>
+                  {students.map((student) => (
+                    <option key={student.studentId} value={String(student.studentId)}>
+                      {student.name} (ID {student.studentId})
+                    </option>
+                  ))}
+                </select>
+              </>
+            ) : (
+              <>
+                <label htmlFor="studentId">Your student ID</label>
+                <input
+                  id="studentId"
+                  value={studentId}
+                  readOnly
+                  placeholder="Student ID loads from your profile"
+                />
+              </>
+            )}
           </div>
           <button className="portal-button primary" disabled={loading} type="submit">
             {loading ? "Generating..." : "Generate prediction"}

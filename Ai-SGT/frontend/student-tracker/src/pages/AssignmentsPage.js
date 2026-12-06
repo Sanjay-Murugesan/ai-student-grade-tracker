@@ -2,7 +2,7 @@ import React, { useContext, useEffect, useMemo, useRef, useState } from "react";
 import { AuthContext } from "../context/AuthContext";
 import {
   getAssignments, addAssignment, updateAssignment, deleteAssignment,
-  getStudentByUserId, getSubmissionsByStudent, submitAssignment,
+  getStudentByUserId, getSubmissionsByStudent, submitAssignment, deleteSubmission,
 } from "../services/api";
 import { toast, ToastContainer } from "react-toastify";
 import "react-toastify/dist/ReactToastify.css";
@@ -28,6 +28,8 @@ export default function AssignmentsPage() {
   const [assignments, setAssignments] = useState([]);
   const [student, setStudent] = useState(null);
   const [submissions, setSubmissions] = useState([]);
+  const [selectedAssignment, setSelectedAssignment] = useState(null);
+  const [selectedFile, setSelectedFile] = useState(null);
   const [loading,     setLoading]     = useState(true);
   const [submitting,  setSubmitting]  = useState(false);
   const [showForm,    setShowForm]    = useState(false);
@@ -176,23 +178,47 @@ export default function AssignmentsPage() {
     }
   };
 
-  const handleSubmitAssignment = async (assignmentId) => {
+  const handleSubmitAssignment = async (event) => {
+    event.preventDefault();
     if (!student?.studentId) {
       toast.error("Student profile not found.");
       return;
     }
+    if (!selectedAssignment || !selectedFile) {
+      toast.error("Choose an assignment file to submit.");
+      return;
+    }
 
+    const formData = new FormData();
+    formData.append("studentId", String(student.studentId));
+    formData.append("assignmentId", String(selectedAssignment.assignmentId));
+    formData.append("file", selectedFile);
+
+    setSubmitting(true);
     try {
-      await submitAssignment({
-        studentId: student.studentId,
-        assignmentId,
-        status: "SUBMITTED",
-      });
-      const submissionResponse = await getSubmissionsByStudent(student.studentId);
-      setSubmissions(Array.isArray(submissionResponse?.data) ? submissionResponse.data : []);
-      toast.success("Assignment marked as submitted.");
+      const response = await submitAssignment(formData);
+      setSubmissions((current) => [...current, response.data]);
+      setSelectedAssignment(null);
+      setSelectedFile(null);
+      toast.success("Assignment file submitted successfully.");
     } catch (err) {
       toast.error(err.response?.data?.message || "Failed to submit assignment.");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleDeleteSubmission = async (submission) => {
+    if (!window.confirm("Delete this submission so you can upload a corrected file?")) return;
+
+    try {
+      await deleteSubmission(submission.submissionId);
+      setSubmissions((current) =>
+        current.filter((item) => item.submissionId !== submission.submissionId)
+      );
+      toast.success("Submission deleted. You can upload a corrected file now.");
+    } catch (err) {
+      toast.error(err.response?.data?.message || "Failed to delete submission.");
     }
   };
 
@@ -210,9 +236,88 @@ export default function AssignmentsPage() {
     [submissions]
   );
 
+  const submissionsByAssignment = useMemo(
+    () => new Map(submissions.map((submission) => [String(submission.assignmentId), submission])),
+    [submissions]
+  );
+
   return (
     <div className="assignments-page">
       <ToastContainer position="top-right" autoClose={3000} />
+
+      {selectedAssignment && (
+        <div
+          className="asgn-upload-backdrop"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget && !submitting) {
+              setSelectedAssignment(null);
+              setSelectedFile(null);
+            }
+          }}
+        >
+          <section
+            className="asgn-upload-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="asgn-upload-title"
+          >
+            <button
+              type="button"
+              className="asgn-upload-close"
+              aria-label="Close upload dialog"
+              disabled={submitting}
+              onClick={() => {
+                setSelectedAssignment(null);
+                setSelectedFile(null);
+              }}
+            >
+              ×
+            </button>
+            <h2 id="asgn-upload-title">Submit assignment</h2>
+            <p className="asgn-upload-assignment">{selectedAssignment.title}</p>
+            <p className="asgn-upload-help">
+              Upload a PDF, DOC, DOCX, or TXT file (maximum 10 MB).
+            </p>
+            <form className="asgn-upload-form" onSubmit={handleSubmitAssignment}>
+              <label htmlFor="assignment-file">Assignment file</label>
+              <input
+                id="assignment-file"
+                name="file"
+                type="file"
+                accept=".pdf,.doc,.docx,.txt"
+                required
+                disabled={submitting}
+                onChange={(event) => setSelectedFile(event.target.files?.[0] || null)}
+              />
+              {selectedFile && (
+                <p className="asgn-upload-file-name">
+                  {selectedFile.name} · {(selectedFile.size / (1024 * 1024)).toFixed(2)} MB
+                </p>
+              )}
+              <div className="asgn-upload-actions">
+                <button
+                  type="button"
+                  className="asgn-upload-cancel"
+                  disabled={submitting}
+                  onClick={() => {
+                    setSelectedAssignment(null);
+                    setSelectedFile(null);
+                  }}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="asgn-upload-submit"
+                  disabled={submitting || !selectedFile}
+                >
+                  {submitting ? "Uploading..." : "Upload and Submit"}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
 
       {/* ── Header ── */}
       <div className="asgn-header">
@@ -435,16 +540,31 @@ export default function AssignmentsPage() {
                   {!isTeacher && (
                     <div className="asgn-card-actions">
                       {submittedAssignmentIds.has(String(a.assignmentId)) ? (
-                        <span className="asgn-priority-badge low">✅ Submitted</span>
+                        <>
+                          <span className="asgn-priority-badge low">✅ Submitted</span>
+                          <button
+                            className="asgn-action-btn danger"
+                            title="Delete submission"
+                            onClick={() =>
+                              handleDeleteSubmission(
+                                submissionsByAssignment.get(String(a.assignmentId))
+                              )
+                            }
+                          >
+                            Delete
+                          </button>
+                        </>
                       ) : (
                         <button
                           className="asgn-action-btn"
                           title="Submit"
-                          onClick={() => handleSubmitAssignment(a.assignmentId)}
-                      
+                          onClick={() => {
+                            setSelectedAssignment(a);
+                            setSelectedFile(null);
+                          }}
                         >
-                         📤 Submit Assignment
-                         </button>
+                          📤 Submit Assignment
+                        </button>
 
                       )}
                     </div>
