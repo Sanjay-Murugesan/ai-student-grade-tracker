@@ -5,6 +5,8 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.studenttracker.backend.entity.User;
 import com.studenttracker.backend.entity.UserRole;
 import com.studenttracker.backend.repository.UserRepository;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
 
 import javax.crypto.Mac;
@@ -13,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
 import java.util.Base64;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -24,14 +27,28 @@ public class UserService {
     private static final String HMAC_ALGORITHM = "HmacSHA256";
     private static final String TOKEN_PREFIX = "Bearer ";
     private static final long TOKEN_TTL_SECONDS = 60L * 60L * 8L;
-    private static final String SECRET = "ai-sgt-local-development-secret-change-before-production";
+    private static final String DEVELOPMENT_SECRET =
+            "ai-sgt-local-development-secret-change-before-production";
 
     private final UserRepository userRepository;
     private final ObjectMapper objectMapper;
+    private final String secret;
 
-    public UserService(UserRepository userRepository, ObjectMapper objectMapper) {
+    public UserService(
+            UserRepository userRepository,
+            ObjectMapper objectMapper,
+            Environment environment,
+            @Value("${app.auth.token-secret:" + DEVELOPMENT_SECRET + "}") String secret) {
         this.userRepository = userRepository;
         this.objectMapper = objectMapper;
+        if (secret == null || secret.length() < 32) {
+            throw new IllegalStateException("AUTH_TOKEN_SECRET must be at least 32 characters long");
+        }
+        if (Arrays.asList(environment.getActiveProfiles()).contains("prod")
+                && DEVELOPMENT_SECRET.equals(secret)) {
+            throw new IllegalStateException("AUTH_TOKEN_SECRET must be configured for the prod profile");
+        }
+        this.secret = secret;
     }
 
     /**
@@ -181,7 +198,7 @@ public class UserService {
 
     private String sign(String data) throws Exception {
         Mac mac = Mac.getInstance(HMAC_ALGORITHM);
-        mac.init(new SecretKeySpec(SECRET.getBytes(StandardCharsets.UTF_8), HMAC_ALGORITHM));
+        mac.init(new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), HMAC_ALGORITHM));
         return Base64.getUrlEncoder()
                 .withoutPadding()
                 .encodeToString(mac.doFinal(data.getBytes(StandardCharsets.UTF_8)));

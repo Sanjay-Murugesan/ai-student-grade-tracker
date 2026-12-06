@@ -3,10 +3,15 @@ package com.studenttracker.backend.controller;
 import com.studenttracker.backend.entity.AiPrediction;
 import com.studenttracker.backend.entity.Attendance;
 import com.studenttracker.backend.entity.Submission;
+import com.studenttracker.backend.entity.Student;
+import com.studenttracker.backend.entity.User;
+import com.studenttracker.backend.entity.UserRole;
 import com.studenttracker.backend.service.AiService;
 import com.studenttracker.backend.service.AttendanceService;
 import com.studenttracker.backend.service.GradeService;
 import com.studenttracker.backend.service.SubmissionService;
+import com.studenttracker.backend.service.StudentService;
+import com.studenttracker.backend.service.UserService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.*;
 import org.springframework.web.bind.annotation.*;
@@ -26,6 +31,8 @@ public class AiController {
     private final AiService aiService;
     private final AttendanceService attendanceService;
     private final SubmissionService submissionService;
+    private final StudentService studentService;
+    private final UserService userService;
 
     @Value("${ml.api.url}")
     private String mlApiUrl;
@@ -34,18 +41,35 @@ public class AiController {
             GradeService gradeService,
             AiService aiService,
             AttendanceService attendanceService,
-            SubmissionService submissionService
+            SubmissionService submissionService,
+            StudentService studentService,
+            UserService userService
     ) {
         this.gradeService = gradeService;
         this.aiService = aiService;
         this.attendanceService = attendanceService;
         this.submissionService = submissionService;
+        this.studentService = studentService;
+        this.userService = userService;
     }
 
     @PostMapping("/predict")
-    public ResponseEntity<?> predictFromPayload(@RequestBody Map<String, Object> request) {
+    public ResponseEntity<?> predictFromPayload(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @RequestBody(required = false) Map<String, Object> request) {
+        Optional<User> user = userService.getUserFromAuthorizationHeader(authorization);
+        if (user.isEmpty()) {
+            return unauthorized();
+        }
         if (request == null || request.isEmpty()) {
             return ResponseEntity.badRequest().body(Map.of("error", "Prediction payload cannot be empty"));
+        }
+        Long studentId = parseStudentId(request.get("studentId"));
+        if (studentId == null) {
+            return ResponseEntity.badRequest().body(Map.of("error", "A valid student ID is required"));
+        }
+        if (!canAccessStudent(user.get(), studentId)) {
+            return forbidden();
         }
         return ResponseEntity.ok(callAiService(request));
     }
@@ -57,9 +81,18 @@ public class AiController {
      * @return the prediction response
      */
     @GetMapping("/predict/{studentId}")
-    public ResponseEntity<?> predict(@PathVariable Long studentId) {
-        if (studentId == null) {
+    public ResponseEntity<?> predict(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable Long studentId) {
+        Optional<User> user = userService.getUserFromAuthorizationHeader(authorization);
+        if (user.isEmpty()) {
+            return unauthorized();
+        }
+        if (studentId == null || studentId <= 0) {
             return ResponseEntity.badRequest().body(Map.of("error", "Student ID cannot be null"));
+        }
+        if (!canAccessStudent(user.get(), studentId)) {
+            return forbidden();
         }
 
         List<Double> scores = gradeService.getByStudent(studentId).stream()
@@ -121,7 +154,20 @@ public class AiController {
      * @return insight result
      */
     @GetMapping("/insights/{studentId}")
-    public ResponseEntity<?> insights(@PathVariable Long studentId) {
+    public ResponseEntity<?> insights(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable Long studentId) {
+        Optional<User> user = userService.getUserFromAuthorizationHeader(authorization);
+        if (user.isEmpty()) {
+            return unauthorized();
+        }
+        if (studentId == null || studentId <= 0) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Student ID cannot be null"));
+        }
+        if (!canAccessStudent(user.get(), studentId)) {
+            return forbidden();
+        }
+
         List<String> insights = new ArrayList<>();
 
         double avgMarks = gradeService.getByStudent(studentId).stream()
@@ -247,11 +293,58 @@ public class AiController {
      * @return the saved prediction
      */
     @GetMapping("/prediction/{studentId}")
-    public AiPrediction getSaved(@PathVariable Long studentId) {
-        if (studentId == null) {
-            return null;
+    public ResponseEntity<?> getSaved(
+            @RequestHeader(value = "Authorization", required = false) String authorization,
+            @PathVariable Long studentId) {
+        Optional<User> user = userService.getUserFromAuthorizationHeader(authorization);
+        if (user.isEmpty()) {
+            return unauthorized();
+        }
+        if (studentId == null || studentId <= 0) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Student ID cannot be null"));
+        }
+        if (!canAccessStudent(user.get(), studentId)) {
+            return forbidden();
         }
 
-        return aiService.getPrediction(studentId);
+        AiPrediction prediction = aiService.getPrediction(studentId);
+        return prediction == null
+                ? ResponseEntity.notFound().build()
+                : ResponseEntity.ok(prediction);
+    }
+
+    private boolean canAccessStudent(User user, Long studentId) {
+        if (user.getRole() == UserRole.INSTRUCTOR) {
+            return true;
+        }
+        if (user.getRole() != UserRole.STUDENT) {
+            return false;
+        }
+        return studentService.getByUserId(user.getId())
+                .map(Student::getStudentId)
+                .filter(studentId::equals)
+                .isPresent();
+    }
+
+    private Long parseStudentId(Object value) {
+        if (value == null) {
+            return null;
+        }
+        try {
+            long studentId = Long.parseLong(value.toString());
+            return studentId > 0 ? studentId : null;
+        } catch (NumberFormatException exception) {
+            return null;
+        }
+    }
+
+    private ResponseEntity<Map<String, String>> unauthorized() {
+        return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+                .body(Map.of("message", "Login required"));
+    }
+
+    private ResponseEntity<Map<String, String>> forbidden() {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN)
+                .body(Map.of("message", "You can only access your own student data"));
     }
 }

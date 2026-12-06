@@ -10,7 +10,6 @@ import com.studenttracker.backend.service.SubmissionService;
 import com.studenttracker.backend.service.UserService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.core.io.FileSystemResource;
 import org.springframework.core.io.Resource;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
@@ -23,8 +22,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.nio.file.NoSuchFileException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -177,12 +175,7 @@ public class SubmissionController {
         }
 
         try {
-            Path filePath = fileStorageService.resolveStoredFile(submission.get().getFilePath());
-            if (!Files.isRegularFile(filePath)) {
-                return ResponseEntity.status(HttpStatus.NOT_FOUND)
-                        .body(Map.of("message", "Submission file not found"));
-            }
-
+            Resource fileResource = fileStorageService.load(submission.get().getFilePath());
             String fileName = submission.get().getOriginalFileName();
             MediaType contentType = MediaTypeFactory.getMediaType(fileName)
                     .orElse(MediaType.APPLICATION_OCTET_STREAM);
@@ -199,10 +192,14 @@ public class SubmissionController {
                     .contentType(contentType)
                     .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
                     .header("X-Content-Type-Options", "nosniff")
-                    .body((Resource) new FileSystemResource(filePath));
-        } catch (IOException exception) {
+                    .body(fileResource);
+        } catch (NoSuchFileException exception) {
             return ResponseEntity.status(HttpStatus.NOT_FOUND)
                     .body(Map.of("message", "Submission file not found"));
+        } catch (IOException exception) {
+            logger.error("Could not read submitted file", exception);
+            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
+                    .body(Map.of("message", "Could not read the submitted file."));
         }
     }
 

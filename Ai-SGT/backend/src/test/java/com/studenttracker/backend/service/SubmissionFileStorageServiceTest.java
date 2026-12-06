@@ -36,6 +36,9 @@ class SubmissionFileStorageServiceTest {
                 "sample pdf",
                 Files.readString(storage.resolveStoredFile(stored.storedFileName()))
         );
+        try (var input = storage.load(stored.storedFileName()).getInputStream()) {
+            assertEquals("sample pdf", new String(input.readAllBytes(), StandardCharsets.UTF_8));
+        }
     }
 
     @Test

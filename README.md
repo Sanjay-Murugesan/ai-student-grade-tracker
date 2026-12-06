@@ -12,10 +12,7 @@ The project is currently in the online deployment and workflow improvement stage
 ### Completed
 
 - GitHub repository created and updated
-- Backend deployed successfully on Railway
-- MySQL database deployed successfully on Railway
-- Backend connected with Railway MySQL
-- Railway datasource configuration fixed
+- Earlier Railway backend/MySQL deployment configured; check its current billing and status before reuse
 - Spring Boot backend running without crash
 - Home endpoint added
 - Health endpoint added
@@ -50,49 +47,73 @@ The project is currently in the online deployment and workflow improvement stage
 
 ## Deployment Guide
 
-The recommended setup is Railway for MySQL and the Spring Boot backend, Render for the FastAPI AI service, and Vercel for the React frontend. The project status above says Railway already hosts the backend and database; verify those services before creating duplicates.
+This setup targets free tiers for a small demo: Vercel Hobby for the frontend, Render Free for the Spring Boot and AI services, TiDB Cloud Starter for MySQL-compatible data, and Cloudflare R2 for uploaded files. Free-tier limits and terms can change; this is not an always-on production setup.
 
-### 1. MySQL and Spring Boot backend (Railway)
+### 1. Create free data and file storage
 
-For the backend service, set the root directory to `Ai-SGT/backend`, use Java 17, and configure:
+- Create a TiDB Cloud Starter cluster and database. TiDB supports the MySQL protocol. Copy the JDBC connection details from the cluster's Connect page.
+- Create a Cloudflare R2 bucket and an S3-compatible access key restricted to that bucket. R2's free allowance currently includes 10 GB-month of Standard storage with monthly request limits.
+- Keep database and R2 credentials in provider environment settings, never in Git.
 
-- Build command: `./mvnw clean package -DskipTests`
-- Start command: `java -jar target/backend-0.0.1-SNAPSHOT.jar`
+### 2. Deploy the backend (Render)
 
-Add these variables in the Railway service settings. Use Railway's private MySQL host and credentials; do not put real credentials in Git:
+Create a Render Web Service from this repository using the Docker runtime:
+
+- Root directory: `Ai-SGT/backend`
+- Dockerfile path: `./Dockerfile`
+
+Set these Render environment variables:
 
 ```text
-SPRING_DATASOURCE_URL=jdbc:mysql://<MYSQL_HOST>:<MYSQL_PORT>/<MYSQL_DATABASE>?useSSL=false&serverTimezone=UTC&allowPublicKeyRetrieval=true
-DB_USERNAME=<MYSQL_USERNAME>
-DB_PASSWORD=<MYSQL_PASSWORD>
-ML_API_URL=https://<PUBLIC_AI_SERVICE_URL>
+SPRING_PROFILES_ACTIVE=prod
+SPRING_DATASOURCE_URL=<JDBC_URL_FROM_TIDB>
+DB_USERNAME=<TIDB_USERNAME>
+DB_PASSWORD=<TIDB_PASSWORD>
+AUTH_TOKEN_SECRET=<RANDOM_SECRET_AT_LEAST_32_CHARACTERS>
+ML_API_URL=https://<RENDER_AI_SERVICE_URL>
+APP_UPLOAD_STORAGE=r2
+R2_ENDPOINT=https://<CLOUDFLARE_ACCOUNT_ID>.r2.cloudflarestorage.com
+R2_REGION=auto
+R2_BUCKET=<R2_BUCKET_NAME>
+R2_ACCESS_KEY=<R2_ACCESS_KEY_ID>
+R2_SECRET_KEY=<R2_SECRET_ACCESS_KEY>
 ```
 
-Configure Spring Boot to use Railway's assigned port by setting `server.port=${PORT:8080}` in `backend/src/main/resources/application.properties`. Set `APP_UPLOAD_DIR` to a mounted persistent volume path for assignment uploads. Without persistent storage, uploaded files may be lost when the service restarts or redeploys.
+Spring Boot reads the platform's `PORT`. Generate `AUTH_TOKEN_SECRET` with a secure random generator; the application rejects the local development secret when the `prod` profile is active. The Render free filesystem is temporary, so assignment files must use R2 as shown.
 
-### 2. FastAPI AI service (Render)
+### 3. Deploy the AI service (Render)
 
-Create a Render Web Service from the same GitHub repository and set its root directory to `Ai-SGT/ai-engine`. The `model.pkl` file must be present in that directory. This folder currently needs a `requirements.txt`; include FastAPI, Uvicorn, NumPy, Joblib, and the same scikit-learn version used to create `model.pkl`.
+Create a second Render Web Service:
 
+- Root directory: `Ai-SGT/ai-engine`
+- Runtime: Python 3.11
 - Build command: `pip install -r requirements.txt`
 - Start command: `uvicorn app:app --host 0.0.0.0 --port $PORT`
 
-After deployment, set the Railway backend's `ML_API_URL` to the AI service's public base URL and redeploy the backend.
+The `model.pkl` file and pinned dependencies in `requirements.txt` must be included in the repository.
 
-### 3. React frontend (Vercel)
+### 4. Deploy the frontend (Vercel)
 
 Import the repository into Vercel and set:
 
 - Root directory: `Ai-SGT/frontend/student-tracker`
 - Build command: `npm run build`
 - Output directory: `build`
-- Environment variable: `REACT_APP_API_BASE=https://<PUBLIC_BACKEND_URL>`
+- Environment variable: `REACT_APP_API_BASE=https://<RENDER_BACKEND_URL>`
 
 Redeploy after setting the environment variable; Create React App embeds it during the build.
 
-### 4. Verify deployment
+### Free-tier limits
 
-Open the frontend URL and test login, grades, assignment submission/file viewing, and AI predictions. If direct navigation or refreshing a frontend route returns 404, configure the hosting provider to rewrite app routes to `index.html`.
+Render Free services spin down after 15 minutes without traffic and can take about a minute to wake. Render grants 750 free instance hours per workspace each calendar month; two active services use that allowance faster. TiDB Cloud Starter currently advertises 25 GiB row storage and 250 million request units free per organization, and R2 includes 10 GB-month Standard storage plus monthly operation limits. Monitor usage and avoid adding a payment method if you need a hard $0 limit; services may suspend when limits are reached.
+
+This deployment is for a demo only. The existing login implementation does not securely hash passwords, so do not use real student accounts, passwords, or personal data until password hashing and a safe migration are implemented. Vercel Hobby is intended for personal, non-commercial projects.
+
+### 5. Verify deployment
+
+Test login, grades, assignment submission/file viewing, and AI predictions. If direct navigation or refreshing a frontend route returns 404, configure the hosting provider to rewrite app routes to `index.html`.
+
+Provider details: [Render Free services](https://render.com/docs/free), [TiDB Cloud Starter](https://www.pingcap.com/tidb-cloud-starter/), [Cloudflare R2 pricing](https://developers.cloudflare.com/r2/pricing/), and [Vercel Hobby](https://vercel.com/pricing).
 
 ---
 
