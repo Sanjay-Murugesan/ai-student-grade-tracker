@@ -24,7 +24,6 @@ import java.util.*;
  */
 @RestController
 @RequestMapping({"/api/v1/ai", "/ai"})
-@CrossOrigin("*")
 public class AiController {
 
     private final GradeService gradeService;

@@ -16,7 +16,6 @@ import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/v1/notifications")
-@CrossOrigin("*")
 public class NotificationController {
 
     private final NotificationService notificationService;

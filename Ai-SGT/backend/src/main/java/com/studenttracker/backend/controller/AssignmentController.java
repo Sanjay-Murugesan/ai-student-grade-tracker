@@ -15,7 +15,6 @@ import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/v1/assignments")
-@CrossOrigin("*")
 public class AssignmentController {
 
     private final AssignmentService service;

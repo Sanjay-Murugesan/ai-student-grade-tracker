@@ -9,7 +9,6 @@ import java.util.Optional;
 
 @RestController
 @RequestMapping("/api/v1/instructors")
-@CrossOrigin("*")
 public class InstructorController {
 
     private final InstructorService instructorService;

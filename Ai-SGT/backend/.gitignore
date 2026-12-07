@@ -12,6 +12,7 @@ backend/
 !**/src/main/**/target/
 !**/src/test/**/target/
 .env
+.env.local
 
 
 ### STS ###
@@ -41,3 +42,5 @@ build/
 
 ### VS Code ###
 .vscode/
+.neon
+node_modules/
